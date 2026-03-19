@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Hymn Explorer — JCLI Hymnbook</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Crimson+Pro:ital,wght@0,300;0,400;0,600;1,300&display=swap" rel="stylesheet"/>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ['"Cormorant Garamond"', 'serif'],
+            body:    ['"Crimson Pro"', 'serif'],
+          },
+          colors: {
+            parchment: { 50:'#fdf9f0', 100:'#f8f0dc', 200:'#f0deb8', 300:'#e4c88a' },
+            ink:       { 900:'#1a1208', 800:'#2d200f', 700:'#3d2e18', 600:'#5a4530', 500:'#7a6248', 400:'#9a8268', 300:'#baa898' },
+            crimson:   { 700:'#8b1a1a', 600:'#a52020', 500:'#c0392b' },
+            gold:      { 500:'#b8860b', 400:'#d4a017', 300:'#e8c547' },
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body { font-family:'Crimson Pro',serif; background:#fdf9f0; color:#1a1208; }
+
+    /* Remove 300ms tap delay on all interactive elements */
+    button, a, [role="button"] { touch-action: manipulation; }
+
+    /* Safe area inset for notched/Dynamic Island phones */
+    .modal-sheet-safe {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    body::before {
+      content:''; position:fixed; inset:0; pointer-events:none; z-index:0;
+      background-image:
+        radial-gradient(ellipse at 15% 10%, rgba(212,168,90,0.07) 0%, transparent 50%),
+        radial-gradient(ellipse at 85% 90%, rgba(139,26,26,0.05) 0%, transparent 50%);
+    }
+
+    .ruled-bg {
+      background-image: repeating-linear-gradient(
+        transparent, transparent 31px,
+        rgba(180,140,80,0.1) 31px, rgba(180,140,80,0.1) 32px
+      );
+    }
+
+    .hymn-card {
+      border: 1px solid rgba(180,140,80,0.28);
+      transition: transform 0.22s ease, box-shadow 0.22s ease;
+    }
+    .hymn-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 10px 36px rgba(26,18,8,0.13), 0 0 0 1px rgba(180,140,80,0.38);
+    }
+
+    .search-input:focus {
+      outline:none; border-color:#8b1a1a;
+      box-shadow: 0 0 0 3px rgba(139,26,26,0.1);
+    }
+
+    .filter-pill {
+      border: 1px solid rgba(180,140,80,0.35);
+      transition: all 0.14s ease;
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
+    }
+    .filter-pill:hover { background:#8b1a1a; color:#fdf9f0; border-color:#8b1a1a; }
+    .filter-pill.active { background:#8b1a1a; color:#fdf9f0; border-color:#8b1a1a; }
+
+    .lang-tab { transition: all 0.15s ease; border-bottom: 2px solid transparent; }
+    .lang-tab.active { border-bottom-color:#8b1a1a; color:#8b1a1a; }
+
+    @keyframes fadeUp {
+      from { opacity:0; transform:translateY(14px); }
+      to   { opacity:1; transform:translateY(0); }
+    }
+    .fade-up { animation: fadeUp 0.35s ease both; }
+    .d1 { animation-delay:.04s } .d2 { animation-delay:.08s }
+    .d3 { animation-delay:.12s } .d4 { animation-delay:.16s }
+
+    @keyframes spin { to { transform:rotate(360deg); } }
+    .spinner { animation: spin 0.75s linear infinite; }
+
+    /* Verse block indentation */
+    .verse-block { white-space:pre-line; }
+    .chorus-block {
+      border-left:3px solid #d4a017;
+      padding-left:1rem;
+      font-style:italic;
+      color:#5a4530;
+      white-space:pre-line;
+    }
+
+    /* Hymn number badge */
+    .hymn-number {
+      font-family:'Cormorant Garamond',serif;
+      font-weight:600;
+    }
+
+    ::-webkit-scrollbar { width:5px; }
+    ::-webkit-scrollbar-track { background:#f8f0dc; }
+    ::-webkit-scrollbar-thumb { background:#d4a85a; border-radius:3px; }
+  </style>
+</head>
+
+<body class="min-h-screen relative" x-data="hymnApp()" x-init="init()">
+
+  <!-- ── Header ──────────────────────────────────────────────────────────── -->
+  <header class="relative z-10 border-b border-parchment-300 bg-parchment-50/90 backdrop-blur-sm sticky top-0">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-4">
+
+      <div>
+        <h1 class="font-display text-2xl sm:text-3xl font-light tracking-wide text-ink-900">
+          <span class="text-crimson-700">✦</span> JCLI Hymnbook
+        </h1>
+        <p class="text-ink-500 text-sm italic">A treasury of sacred song — Yoruba &amp; English</p>
+      </div>
+
+      <!-- Stats strip -->
+      <div class="hidden sm:flex items-center gap-6 text-center">
+        <div>
+          <div class="font-display text-2xl text-crimson-700 font-light" x-text="stats.total_hymns || '—'"></div>
+          <div class="text-xs text-ink-400">Hymns</div>
+        </div>
+        <div class="w-px h-8 bg-parchment-300"></div>
+        <div>
+          <div class="font-display text-2xl text-crimson-700 font-light" x-text="stats.total_groups || '—'"></div>
+          <div class="text-xs text-ink-400">Groups</div>
+        </div>
+        <div class="w-px h-8 bg-parchment-300"></div>
+        <div>
+          <div class="font-display text-2xl text-crimson-700 font-light" x-text="filteredHymns.length"></div>
+          <div class="text-xs text-ink-400">Shown</div>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- ── Main ────────────────────────────────────────────────────────────── -->
+  <main class="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
+
+    <!-- ── Controls ──────────────────────────────────────────────────────── -->
+    <div class="mb-8 space-y-4">
+
+      <!-- Search + Language tabs row -->
+      <div class="flex flex-col sm:flex-row gap-3">
+
+        <!-- Search -->
+        <div class="flex-1 space-y-2">
+          <div class="relative">
+            <svg class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-400 pointer-events-none"
+                 fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                    d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
+            </svg>
+            <input :type="searchMode==='id' ? 'number' : 'text'"
+                   :placeholder="searchMode==='id' ? 'Enter hymn number…' : 'Search by title or hymn text…'"
+                   class="search-input w-full pl-11 pr-10 py-3 bg-white border border-parchment-300 rounded-sm font-body text-[16px] text-ink-900 placeholder-ink-400 transition-all"
+                   x-model="searchQuery"
+                   @input.debounce.350ms="fetchHymns()"/>
+            <button x-show="searchQuery"
+                    @click="searchQuery=''; fetchHymns()"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-crimson-700 transition-colors text-lg leading-none">
+              ✕
+            </button>
+          </div>
+          <!-- Search mode pills -->
+          <div class="flex items-center gap-2 text-xs font-body">
+            <span class="text-ink-400 italic">Search by:</span>
+            <button @click="setSearchMode('text')"
+                    :class="searchMode==='text' ? 'active' : ''"
+                    class="filter-pill px-3 py-1 rounded-sm text-ink-600 bg-parchment-100 cursor-pointer">
+              Title &amp; Text
+            </button>
+            <button @click="setSearchMode('id')"
+                    :class="searchMode==='id' ? 'active' : ''"
+                    class="filter-pill px-3 py-1 rounded-sm text-ink-600 bg-parchment-100 cursor-pointer">
+              Hymn Number
+            </button>
+          </div>
+        </div>
+
+        <!-- Language tabs -->
+        <div class="flex items-center bg-white border border-parchment-300 rounded-sm overflow-hidden shrink-0">
+          <button @click="setLanguage('')"
+                  :class="selectedLanguage==='' ? 'active' : ''"
+                  class="lang-tab px-3 sm:px-4 py-3 text-sm font-body text-ink-600 hover:text-crimson-700">
+            Both
+          </button>
+          <div class="w-px h-6 bg-parchment-300"></div>
+          <button @click="setLanguage('english')"
+                  :class="selectedLanguage==='english' ? 'active' : ''"
+                  class="lang-tab px-3 sm:px-4 py-3 text-sm font-body text-ink-600 hover:text-crimson-700">
+            English
+          </button>
+          <div class="w-px h-6 bg-parchment-300"></div>
+          <button @click="setLanguage('yoruba')"
+                  :class="selectedLanguage==='yoruba' ? 'active' : ''"
+                  class="lang-tab px-3 sm:px-4 py-3 text-sm font-body text-ink-600 hover:text-crimson-700">
+            Yoruba
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Group filter pills -->
+      <div class="flex flex-wrap gap-2 items-center">
+        <span class="text-ink-400 text-xs italic shrink-0">Group:</span>
+        <button @click="selectedGroup=''; fetchHymns()"
+                :class="selectedGroup==='' ? 'active' : ''"
+                class="filter-pill px-3 py-1 rounded-sm text-xs font-body text-ink-600 bg-parchment-100 cursor-pointer">
+          All
+        </button>
+        <template x-for="g in groups" :key="g">
+          <button @click="selectedGroup=(selectedGroup===g?'':g); fetchHymns()"
+                  :class="selectedGroup===g ? 'active' : ''"
+                  class="filter-pill px-3 py-1 rounded-sm text-xs font-body text-ink-600 bg-parchment-100 cursor-pointer italic"
+                  x-text="g">
+          </button>
+        </template>
+      </div>
+
+    </div>
+
+    <!-- ── Loading ────────────────────────────────────────────────────────── -->
+    <div x-show="loading" class="flex justify-center items-center py-28">
+      <div class="spinner w-8 h-8 border-2 border-parchment-300 border-t-crimson-700 rounded-full"></div>
+    </div>
+
+    <!-- ── Empty ──────────────────────────────────────────────────────────── -->
+    <div x-show="!loading && filteredHymns.length===0" class="text-center py-28">
+      <p class="font-display text-3xl text-ink-400 font-light italic">No hymns found</p>
+      <p class="text-ink-400 mt-2 text-sm">Try a different search or filter</p>
+    </div>
+
+    <!-- ── Hymn Grid ──────────────────────────────────────────────────────── -->
+    <div x-show="!loading && filteredHymns.length>0"
+         class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+
+      <template x-for="(hymn, idx) in filteredHymns" :key="hymn.id + hymn.language">
+        <article class="hymn-card fade-up bg-white rounded-sm overflow-hidden cursor-pointer flex flex-col"
+                 :class="`d${Math.min(idx%4+1,4)}`"
+                 @click="openDetail(hymn)">
+
+          <!-- Group colour bar -->
+          <div class="h-1 w-full shrink-0" :style="groupColor(hymn.group)"></div>
+
+          <div class="p-5 ruled-bg flex-1 flex flex-col">
+
+            <!-- Top meta -->
+            <div class="flex items-start justify-between gap-2 mb-3">
+              <span class="text-xs italic text-crimson-700 leading-tight" x-text="hymn.group"></span>
+              <div class="flex items-center gap-2 shrink-0">
+                <!-- Language badge -->
+                <span class="text-xs px-2 py-0.5 rounded-sm font-body uppercase tracking-wide"
+                      :class="hymn.language==='english'
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'"
+                      x-text="hymn.language==='english' ? 'EN' : 'YO'">
+                </span>
+                <!-- Hymn number -->
+                <span class="hymn-number text-lg text-ink-400 leading-none" x-text="`#${hymn.id}`"></span>
+              </div>
+            </div>
+
+            <!-- Title -->
+            <h2 class="font-display text-xl font-semibold text-ink-900 leading-tight mb-3"
+                x-text="hymn.title"></h2>
+
+            <!-- First verse preview -->
+            <p class="font-body text-sm text-ink-600 leading-relaxed line-clamp-3 mb-3 flex-1"
+               x-text="hymn.verses.split('\n\n')[0]"></p>
+
+            <!-- Chorus badge -->
+            <div x-show="hymn.chorus"
+                 class="mb-3 flex items-center gap-1.5">
+              <span class="text-gold-500 text-xs">♪</span>
+              <span class="text-xs text-ink-400 italic line-clamp-1 font-body"
+                    x-text="hymn.chorus.split('\n')[0]"></span>
+            </div>
+
+            <!-- Audio player -->
+            <div x-show="hymn.has_audio" class="mt-auto pt-3 border-t border-parchment-200" @click.stop>
+              <div class="flex items-center gap-1.5 mb-1.5">
+                <svg class="w-3 h-3 text-gold-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M18 3a1 1 0 0 0-1.196-.98l-10 2A1 1 0 0 0 6 5v9.114A4.369 4.369 0 0 0 5 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0 0 15 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z"/>
+                </svg>
+                <span class="text-xs text-ink-400 italic">Audio available</span>
+              </div>
+              <audio controls preload="none" class="w-full h-8 rounded-sm">
+                <source :src="hymn.audio_url" type="audio/mpeg"/>
+              </audio>
+            </div>
+
+            <div x-show="!hymn.has_audio" class="mt-auto pt-3 border-t border-parchment-200">
+              <span class="text-xs text-ink-300 italic">No recording available</span>
+            </div>
+
+          </div>
+
+          <!-- Footer hint -->
+          <div class="px-5 py-2.5 bg-parchment-50 border-t border-parchment-200 flex items-center justify-between">
+            <span class="text-xs text-ink-300 hidden sm:inline">Click to read full text</span>
+            <span class="text-xs text-ink-300 sm:hidden">Tap to read full text</span>
+            <svg class="w-3.5 h-3.5 text-crimson-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+            </svg>
+          </div>
+
+        </article>
+      </template>
+
+    </div>
+
+  </main>
+
+  <!-- ── Detail Panel ─────────────────────────────────────────────────────── -->
+  <div x-show="selectedHymn"
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       x-transition:leave="transition ease-in duration-150"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       class="fixed inset-0 z-50 bg-ink-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+       @click.self="selectedHymn=null; pairedHymn=null">
+
+    <div x-show="selectedHymn"
+         x-transition:enter="transition ease-out duration-250"
+         x-transition:enter-start="opacity-0 translate-y-8 sm:scale-95"
+         x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100"
+         class="bg-parchment-50 rounded-t-2xl sm:rounded-sm shadow-2xl border border-parchment-300 w-full sm:max-w-3xl max-h-[92vh] sm:max-h-[88vh] flex flex-col">
+
+      <template x-if="selectedHymn">
+        <div class="flex flex-col h-full overflow-hidden">
+
+          <!-- Mobile drag handle -->
+          <div class="flex justify-center pt-3 pb-1 sm:hidden shrink-0">
+            <div class="w-10 h-1 bg-parchment-300 rounded-full"></div>
+          </div>
+
+          <!-- Panel header -->
+          <div class="shrink-0 border-b border-parchment-200 px-4 sm:px-7 py-4 sm:py-5 flex items-start justify-between bg-parchment-50">
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-3 mb-1">
+                <span class="hymn-number text-2xl text-crimson-700" x-text="`Hymn #${selectedHymn.id}`"></span>
+                <span class="text-xs px-2 py-0.5 rounded-sm font-body uppercase tracking-wide"
+                      :class="selectedHymn.language==='english'
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'"
+                      x-text="selectedHymn.language==='english' ? 'English' : 'Yoruba'">
+                </span>
+              </div>
+              <h2 class="font-display text-xl sm:text-2xl font-semibold text-ink-900 leading-tight"
+                  x-text="selectedHymn.title"></h2>
+              <p class="text-xs text-ink-400 italic mt-0.5" x-text="selectedHymn.group"></p>
+            </div>
+            <button @click="selectedHymn=null; pairedHymn=null"
+                    class="ml-4 mt-1 text-ink-400 hover:text-crimson-700 transition-colors text-xl leading-none shrink-0">
+              ✕
+            </button>
+          </div>
+
+          <!-- Translation toggle (show paired language) -->
+          <div class="shrink-0 border-b border-parchment-200 px-4 sm:px-7 py-2 bg-parchment-100/60 flex items-center gap-3">
+            <span class="text-xs text-ink-400 italic">Show translation:</span>
+            <button @click="loadPaired()"
+                    class="text-xs text-crimson-700 underline underline-offset-2 hover:text-crimson-500 transition-colors font-body italic"
+                    x-text="selectedHymn.language==='english' ? 'Show Yoruba version' : 'Show English version'">
+            </button>
+            <span x-show="pairedLoading" class="spinner w-3 h-3 border border-parchment-300 border-t-crimson-700 rounded-full inline-block"></span>
+          </div>
+
+          <!-- Scrollable body -->
+          <div class="flex-1 overflow-y-auto px-4 sm:px-7 py-5 sm:py-6 space-y-6 modal-sheet-safe">
+
+            <!-- Paired hymn (translation) -->
+            <div x-show="pairedHymn"
+                 x-transition:enter="transition ease-out duration-200"
+                 x-transition:enter-start="opacity-0 -translate-y-2"
+                 x-transition:enter-end="opacity-100 translate-y-0"
+                 class="bg-white rounded-sm border border-parchment-200 p-5">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-display text-base font-semibold text-gold-500 uppercase tracking-widest">
+                  Translation
+                </h3>
+                <button @click="pairedHymn=null" class="text-xs text-ink-400 hover:text-crimson-700">hide ✕</button>
+              </div>
+              <p class="font-display text-lg font-semibold text-ink-800 mb-3" x-text="pairedHymn && pairedHymn.title"></p>
+              <!-- Paired verses -->
+              <template x-if="pairedHymn">
+                <div class="space-y-3">
+                  <template x-for="(verse, vi) in pairedHymn.verses.split('\n\n')" :key="vi">
+                    <p class="verse-block font-body text-sm text-ink-600 leading-7" x-text="verse"></p>
+                  </template>
+                  <div x-show="pairedHymn.chorus" class="chorus-block font-body text-sm leading-7 mt-2"
+                       x-text="pairedHymn.chorus"></div>
+                </div>
+              </template>
+            </div>
+
+            <!-- Full Verses -->
+            <section>
+              <h3 class="font-display text-base font-semibold text-gold-500 uppercase tracking-widest mb-4">
+                Verses
+              </h3>
+              <div class="ruled-bg bg-white rounded-sm border border-parchment-200 p-5 space-y-4">
+                <template x-for="(verse, vi) in selectedHymn.verses.split('\n\n')" :key="vi">
+                  <p class="verse-block font-body text-base text-ink-800 leading-8" x-text="verse"></p>
+                </template>
+              </div>
+            </section>
+
+            <!-- Chorus -->
+            <section x-show="selectedHymn.chorus">
+              <h3 class="font-display text-base font-semibold text-gold-500 uppercase tracking-widest mb-3">
+                Chorus
+              </h3>
+              <div class="chorus-block font-body text-base leading-8 bg-white rounded-sm border border-parchment-200 p-5"
+                   x-text="selectedHymn.chorus"></div>
+            </section>
+
+            <!-- Added Chorus -->
+            <section x-show="selectedHymn.addedChorus">
+              <h3 class="font-display text-base font-semibold text-gold-500 uppercase tracking-widest mb-3">
+                Additional Chorus
+              </h3>
+              <div class="chorus-block font-body text-base leading-8 bg-white rounded-sm border border-parchment-200 p-5"
+                   x-text="selectedHymn.addedChorus"></div>
+            </section>
+
+            <!-- Audio -->
+            <section x-show="selectedHymn.has_audio">
+              <h3 class="font-display text-base font-semibold text-gold-500 uppercase tracking-widest mb-3">
+                Audio Recording
+              </h3>
+              <audio controls class="w-full rounded-sm">
+                <source :src="selectedHymn.audio_url" type="audio/mpeg"/>
+                Your browser does not support audio playback.
+              </audio>
+            </section>
+
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- ── App Logic ─────────────────────────────────────────────────────────── -->
+  <script>
+    function hymnApp() {
+      return {
+        filteredHymns:    [],
+        groups:           [],
+        stats:            {},
+        searchQuery:      '',
+        searchMode:       'text',
+        selectedGroup:    '',
+        selectedLanguage: '',
+        selectedHymn:     null,
+        pairedHymn:       null,
+        pairedLoading:    false,
+        loading:          true,
+
+        async init() {
+          await Promise.all([
+            this.fetchHymns(),
+            this.fetchGroups(),
+            this.fetchStats(),
+          ]);
+        },
+
+        async fetchHymns() {
+          this.loading = true;
+          try {
+            const p = new URLSearchParams();
+            if (this.searchMode === 'id' && this.searchQuery) {
+              p.set('id', this.searchQuery);
+            } else if (this.searchQuery) {
+              p.set('q', this.searchQuery);
+            }
+            if (this.selectedGroup)    p.set('group',    this.selectedGroup);
+            if (this.selectedLanguage) p.set('language', this.selectedLanguage);
+            const res = await fetch(`/api/hymns?${p}`);
+            this.filteredHymns = await res.json();
+          } catch(e) { console.error(e); }
+          finally { this.loading = false; }
+        },
+
+        async fetchGroups() {
+          const p = new URLSearchParams();
+          if (this.selectedLanguage) p.set('language', this.selectedLanguage);
+          const res = await fetch(`/api/groups?${p}`);
+          this.groups = await res.json();
+        },
+
+        async fetchStats() {
+          const res = await fetch('/api/stats');
+          this.stats = await res.json();
+        },
+
+        setLanguage(lang) {
+          this.selectedLanguage = lang;
+          this.selectedGroup = '';
+          this.fetchGroups();
+          this.fetchHymns();
+        },
+
+        setSearchMode(mode) {
+          this.searchMode = mode;
+          this.searchQuery = '';
+          this.fetchHymns();
+        },
+
+        openDetail(hymn) {
+          this.selectedHymn = hymn;
+          this.pairedHymn   = null;
+        },
+
+        async loadPaired() {
+          if (!this.selectedHymn) return;
+          this.pairedLoading = true;
+          try {
+            const res  = await fetch(`/api/hymns/${this.selectedHymn.id}`);
+            const both = await res.json();
+            const targetLang = this.selectedHymn.language === 'english' ? 'yoruba' : 'english';
+            this.pairedHymn  = both.find(h => h.language === targetLang) || null;
+          } catch(e) { console.error(e); }
+          finally { this.pairedLoading = false; }
+        },
+
+        groupColor(group) {
+          const palette = [
+            '#8b1a1a','#b8860b','#2d6a4f','#1d3a6e',
+            '#6b3a7d','#8b4513','#2a6e7d','#5c4a1a','#4a5c1a','#1a4a5c',
+          ];
+          let hash = 0;
+          for (let i = 0; i < group.length; i++)
+            hash = group.charCodeAt(i) + ((hash << 5) - hash);
+          return `background:${palette[Math.abs(hash) % palette.length]};`;
+        },
+      }
+    }
+  </script>
+</body>
+</html>
